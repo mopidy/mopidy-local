@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import contextlib
 import pathlib
 import sqlite3
 from typing import TYPE_CHECKING, Any
@@ -12,12 +11,12 @@ from mopidy.models import Album, SearchResult, Track
 from mopidy_local import storage as storage_module
 from mopidy_local import translator
 from mopidy_local.library import LocalLibraryProvider
-from tests import path_to_data_dir
 
 if TYPE_CHECKING:
     from collections.abc import Generator
 
     from mopidy.backend import BackendProxy, LibraryProviderProxy
+    from mopidy.testing import DummyServer
 
     from mopidy_local.storage import LocalStorageProvider
 
@@ -35,14 +34,12 @@ def library(
 
 
 @pytest.fixture
-def storage(config: dict[str, Any]) -> Generator[LocalStorageProvider]:
-    storage = storage_module.LocalStorageProvider(config)
+def storage(server: DummyServer[BackendProxy]) -> Generator[LocalStorageProvider]:
+    storage = storage_module.LocalStorageProvider(server.config)
     storage.load()
     yield storage
     if storage._connection:
         storage.close()
-    with contextlib.suppress(OSError):
-        path_to_data_dir("local/library.db").unlink()
 
 
 def test_add_noname_ascii(library: LibraryProviderProxy, storage: LocalStorageProvider):
@@ -121,9 +118,9 @@ def test_distinct_field_track_uses_track_name(
 
 
 def test_library_close_closes_the_database_connection(
-    config: dict[str, Any], storage: LocalStorageProvider
+    server: DummyServer[BackendProxy],
 ):
-    library = LocalLibraryProvider(backend=mock.Mock(), config=config)
+    library = LocalLibraryProvider(backend=mock.Mock(), config=server.config)
     library.load()
     connection = library._connection
     assert connection is not None
@@ -134,8 +131,10 @@ def test_library_close_closes_the_database_connection(
         connection.execute("SELECT 1")
 
 
-def test_library_close_when_not_connected_does_nothing(config: dict[str, Any]):
-    library = LocalLibraryProvider(backend=mock.Mock(), config=config)
+def test_library_close_when_not_connected_does_nothing(
+    server: DummyServer[BackendProxy],
+):
+    library = LocalLibraryProvider(backend=mock.Mock(), config=server.config)
 
     library.close()
 

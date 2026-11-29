@@ -1,19 +1,17 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
-import pykka
 import pytest
-from mopidy.core import Core
+from mopidy.testing import DummyServer
 
-from mopidy_local import actor
+from mopidy_local.actor import LocalBackend
 from mopidy_local.library import LocalLibraryProvider
-from tests import dummy_audio, path_to_data_dir
+from tests import path_to_data_dir
 
 if TYPE_CHECKING:
     from collections.abc import Generator
 
-    from mopidy.audio import AudioProxy
     from mopidy.backend import BackendProxy
     from mopidy.core import (
         CoreProxy,
@@ -29,10 +27,6 @@ if TYPE_CHECKING:
 @pytest.fixture
 def config() -> dict[str, Any]:
     return {
-        "core": {
-            "data_dir": path_to_data_dir(""),
-            "max_tracklist_length": 10000,
-        },
         "local": {
             "media_dir": path_to_data_dir(""),
             "directories": [],
@@ -43,31 +37,20 @@ def config() -> dict[str, Any]:
     }
 
 
-@pytest.fixture(autouse=True)
-def stop_actors() -> Generator[None]:
-    yield
-    pykka.ActorRegistry.stop_all()
+@pytest.fixture
+def server(config: dict[str, Any]) -> Generator[DummyServer[BackendProxy]]:
+    with DummyServer(config=config, backend=LocalBackend) as server:
+        yield server
 
 
 @pytest.fixture
-def audio() -> AudioProxy:
-    return cast("AudioProxy", dummy_audio.create_proxy())
+def backend(server: DummyServer[BackendProxy]) -> BackendProxy:
+    return server.backend
 
 
 @pytest.fixture
-def backend(config: dict[str, Any], audio: AudioProxy) -> BackendProxy:
-    return cast(
-        "BackendProxy",
-        actor.LocalBackend.start(config=config, audio=audio).proxy(),
-    )
-
-
-@pytest.fixture
-def core(config: dict[str, Any], audio: AudioProxy, backend: BackendProxy) -> CoreProxy:
-    return cast(
-        "CoreProxy",
-        Core.start(config=config, audio=audio, backends=[backend]).proxy(),
-    )
+def core(server: DummyServer[BackendProxy]) -> CoreProxy:
+    return server.core
 
 
 @pytest.fixture
