@@ -1,5 +1,5 @@
 import logging
-from typing import ClassVar
+from typing import ClassVar, cast
 
 import pykka
 from mopidy import backend
@@ -24,3 +24,6 @@ class LocalBackend(pykka.ThreadingActor, backend.Backend):
 
         self.playback = LocalPlaybackProvider(audio=audio, backend=self)
         self.library = LocalLibraryProvider(backend=self, config=config)
+
+    def on_stop(self):
+        cast("LocalLibraryProvider", self.library).close()

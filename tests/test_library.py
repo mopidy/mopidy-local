@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import pathlib
+import sqlite3
 from typing import TYPE_CHECKING, Any
 from unittest import mock
 
@@ -10,6 +11,7 @@ from mopidy.models import Album, SearchResult, Track
 
 from mopidy_local import storage as storage_module
 from mopidy_local import translator
+from mopidy_local.library import LocalLibraryProvider
 from tests import path_to_data_dir
 
 if TYPE_CHECKING:
@@ -37,6 +39,8 @@ def storage(config: dict[str, Any]) -> Generator[LocalStorageProvider]:
     storage = storage_module.LocalStorageProvider(config)
     storage.load()
     yield storage
+    if storage._connection:
+        storage.close()
     with contextlib.suppress(OSError):
         path_to_data_dir("local/library.db").unlink()
 
@@ -70,6 +74,14 @@ def test_clear(storage: LocalStorageProvider):
     storage.close()
     storage.clear()
     assert storage.load() == 0
+
+
+def test_storage_close_closes_the_database_connection(storage: LocalStorageProvider):
+    storage.begin()
+
+    storage.close()
+
+    assert storage._connection is None
 
 
 def test_search_uri(library: LibraryProviderProxy):
@@ -106,3 +118,32 @@ def test_distinct_field_track_uses_track_name(
 
     assert library.get_distinct("track").get() == set()
     distinct_mock.assert_called_once_with(mock.ANY, "track_name", [])
+
+
+def test_library_close_closes_the_database_connection(
+    config: dict[str, Any], storage: LocalStorageProvider
+):
+    library = LocalLibraryProvider(backend=mock.Mock(), config=config)
+    library.load()
+    connection = library._connection
+    assert connection is not None
+
+    library.close()
+
+    with pytest.raises(sqlite3.ProgrammingError):
+        connection.execute("SELECT 1")
+
+
+def test_library_close_when_not_connected_does_nothing(config: dict[str, Any]):
+    library = LocalLibraryProvider(backend=mock.Mock(), config=config)
+
+    library.close()
+
+    assert library._connection is None
+
+
+def test_backend_stop_closes_the_library(backend: BackendProxy):
+    with mock.patch.object(LocalLibraryProvider, "close", autospec=True) as close:
+        backend.actor_ref.stop()
+
+    close.assert_called_once()

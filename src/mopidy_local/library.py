@@ -119,6 +119,11 @@ class LocalLibraryProvider(backend.LibraryProvider):
         compat_field = {"track": "track_name"}.get(field, field)
         return set(schema.list_distinct(self._connect(), compat_field, q))
 
+    def close(self):
+        if self._connection:
+            self._connection.close()
+            self._connection = None
+
     def _connect(self):
         if not self._connection:
             self._connection = sqlite3.connect(
