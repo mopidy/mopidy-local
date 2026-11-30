@@ -39,6 +39,8 @@ def storage(config: dict[str, Any]) -> Generator[LocalStorageProvider]:
     storage = storage_module.LocalStorageProvider(config)
     storage.load()
     yield storage
+    if storage._connection:
+        storage.close()
     with contextlib.suppress(OSError):
         path_to_data_dir("local/library.db").unlink()
 
@@ -72,6 +74,14 @@ def test_clear(storage: LocalStorageProvider):
     storage.close()
     storage.clear()
     assert storage.load() == 0
+
+
+def test_storage_close_closes_the_database_connection(storage: LocalStorageProvider):
+    storage.begin()
+
+    storage.close()
+
+    assert storage._connection is None
 
 
 def test_search_uri(library: LibraryProviderProxy):

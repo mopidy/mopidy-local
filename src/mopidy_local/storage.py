@@ -128,11 +128,12 @@ class LocalStorageProvider:
         if self._connection:
             schema.cleanup(self._connection)
             self._connection.commit()
-            self._connection.close()
-            self._connection = None
         else:
             logger.error("Attempting to close while not connected")
         self._cleanup_images()
+        if self._connection:
+            self._connection.close()
+            self._connection = None
 
     def clear(self):
         logger.info("Clearing image directory")
