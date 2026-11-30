@@ -1,13 +1,22 @@
+from __future__ import annotations
+
 import hashlib
 import logging
 import pathlib
 import shutil
 import sqlite3
 import struct
+from typing import TYPE_CHECKING
 
 import uritools
 
 from . import Extension, schema, translator
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from mopidy.media import EmbeddedImage
+    from mopidy.models import Track
 
 logger = logging.getLogger(__name__)
 
@@ -99,19 +108,19 @@ class LocalStorageProvider:
     def begin(self):
         return schema.tracks(self._connect())
 
-    def add(self, track, tags=None, duration=None):  # noqa: ARG002
+    def add(self, track: Track, images: Sequence[EmbeddedImage] = ()):
         logger.debug("Adding track: %s", track)
-        images = None
+        image_uris = None
         if track.album and track.album.name:  # TODO: album required
             uri = translator.local_uri_to_file_uri(track.uri, self._media_dir)
             try:
-                images = self._extract_images(track.uri, tags)
-                logger.debug("%s images: %s", track.uri, images)
+                image_uris = self._extract_images(track.uri, images)
+                logger.debug("%s images: %s", track.uri, image_uris)
             except Exception as e:
                 logger.warning("Error extracting images for %s: %s", uri, e)
         try:
             track = self._validate_track(track)
-            schema.insert_track(self._connect(), track, images)
+            schema.insert_track(self._connect(), track, image_uris)
         except Exception as e:
             logger.warning("Skipped %s: %s", track.uri, e)
 
@@ -206,13 +215,11 @@ class LocalStorageProvider:
                 logger.info(f"Deleting file {image_path.as_uri()}")
                 image_path.unlink()
 
-    def _extract_images(self, uri, tags):
-        images = set()  # filter duplicate images, e.g. embedded/external
-        for image in tags.get("image", []) + tags.get("preview-image", []):
+    def _extract_images(self, uri, images: Sequence[EmbeddedImage]):
+        image_uris = set()  # filter duplicate images, e.g. embedded/external
+        for image in images:
             try:
-                # TODO: Is this a gst.Buffer or plain str/bytes type?
-                data = getattr(image, "data", image)
-                images.add(self._image_from_embedded_data(data))
+                image_uris.add(self._image_from_embedded_data(image.data))
             except Exception as e:
                 logger.warning("Error extracting images for %r: %r", uri, e)
         # look for external album art
@@ -221,12 +228,12 @@ class LocalStorageProvider:
         for pattern in self._patterns:
             for match_path in dir_path.glob(pattern):
                 try:
-                    images.add(self._image_from_path(match_path))
+                    image_uris.add(self._image_from_path(match_path))
                 except Exception as e:
                     logger.warning(
                         f"Cannot read image file {match_path.as_uri()}: {e!r}",
                     )
-        return images
+        return image_uris
 
     def _image_from_path(self, path: pathlib.Path):
         with path.open("rb") as f:
