@@ -500,19 +500,10 @@ def _tracks(rows):
 
 
 def _track(row):
-    kwargs = {
-        "uri": row.uri,
-        "name": row.name,
-        "genre": row.genre,
-        "track_no": row.track_no,
-        "disc_no": row.disc_no,
-        "date": row.date,
-        "length": row.length,
-        "bitrate": row.bitrate,
-        "comment": row.comment,
-        "musicbrainz_id": row.musicbrainz_id,
-        "last_modified": row.last_modified,
-    }
+    album = None
+    artists = []
+    composers = []
+    performers = []
     if row.album_uri is not None:
         if row.albumartist_uri is not None:
             albumartists = [
@@ -525,7 +516,7 @@ def _track(row):
             ]
         else:
             albumartists = []
-        kwargs["album"] = Album(
+        album = Album(
             uri=row.album_uri,
             name=row.album_name,
             artists=frozenset(albumartists),
@@ -535,7 +526,7 @@ def _track(row):
             musicbrainz_id=row.album_musicbrainz_id,
         )
     if row.artist_uri is not None:
-        kwargs["artists"] = [
+        artists = [
             Artist(
                 uri=row.artist_uri,
                 name=row.artist_name,
@@ -544,7 +535,7 @@ def _track(row):
             ),
         ]
     if row.composer_uri is not None:
-        kwargs["composers"] = [
+        composers = [
             Artist(
                 uri=row.composer_uri,
                 name=row.composer_name,
@@ -553,7 +544,7 @@ def _track(row):
             ),
         ]
     if row.performer_uri is not None:
-        kwargs["performers"] = [
+        performers = [
             Artist(
                 uri=row.performer_uri,
                 name=row.performer_name,
@@ -561,7 +552,23 @@ def _track(row):
                 musicbrainz_id=row.performer_musicbrainz_id,
             ),
         ]
-    return Track(**kwargs)
+    return Track(
+        uri=row.uri,
+        name=row.name,
+        artists=artists,
+        album=album,
+        composers=composers,
+        performers=performers,
+        genre=row.genre,
+        track_no=row.track_no,
+        disc_no=row.disc_no,
+        date=row.date,
+        length=row.length,
+        bitrate=row.bitrate,
+        comment=row.comment,
+        musicbrainz_id=row.musicbrainz_id,
+        last_modified=row.last_modified,
+    )
 
 
 def _images(field):
