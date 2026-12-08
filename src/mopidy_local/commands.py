@@ -4,11 +4,9 @@ import time
 from typing import Annotated
 
 import cyclopts
-from mopidy.audio.scan import Scanner
-from mopidy.audio.tags import convert_tags_to_track
 from mopidy.config import Config
-from mopidy.exceptions import ScannerError
-from mopidy.models import Track
+from mopidy.media import MediaReader, MediaReaderError
+from mopidy.types import DurationMs
 
 from mopidy_local import mtimes, storage, translator
 
@@ -90,15 +88,19 @@ def scan(
         ),
     )
 
-    _scan_metadata(
-        media_dir=media_dir,
-        file_mtimes=file_mtimes,
-        files=files_to_update,
-        library=library,
-        timeout=config["local"]["scan_timeout"],
-        flush_threshold=config["local"]["scan_flush_threshold"],
-        tracks_limit=tracks_limit,
-    )
+    with MediaReader.create(
+        config=config,
+        timeout=DurationMs(config["local"]["scan_timeout"]),
+    ) as media_reader:
+        _scan_metadata(
+            media_reader=media_reader,
+            media_dir=media_dir,
+            file_mtimes=file_mtimes,
+            files=files_to_update,
+            library=library,
+            flush_threshold=config["local"]["scan_flush_threshold"],
+            tracks_limit=tracks_limit,
+        )
 
     library.close()
     return 0
@@ -211,11 +213,11 @@ def _find_files_to_scan(
 
 def _scan_metadata(  # noqa: PLR0913
     *,
+    media_reader,
     media_dir,
     file_mtimes,
     files,
     library,
-    timeout,
     flush_threshold,
     tracks_limit,
 ):
@@ -223,24 +225,23 @@ def _scan_metadata(  # noqa: PLR0913
 
     files = sorted(files)[:tracks_limit]
 
-    scanner = Scanner(timeout)
     progress = _ScanProgress(batch_size=flush_threshold, total=len(files))
 
     for absolute_path in files:
         file_uri = absolute_path.as_uri()
         try:
-            result = scanner.scan(file_uri)
+            info = media_reader.read_media_info(file_uri)
 
-            if not result.playable:
+            if not info.playable:
                 logger.warning(
                     f"Failed scanning {file_uri}: No audio found in file",
                 )
-            elif result.duration is None:
+            elif info.track.length is None:
                 logger.warning(
                     f"Failed scanning {file_uri}: "
                     "No duration information found in file",
                 )
-            elif result.duration < MIN_DURATION_MS:
+            elif info.track.length < MIN_DURATION_MS:
                 logger.warning(
                     f"Failed scanning {file_uri}: "
                     f"Track shorter than {MIN_DURATION_MS}ms",
@@ -250,28 +251,16 @@ def _scan_metadata(  # noqa: PLR0913
                     absolute_path,
                     media_dir,
                 )
-                mtime = file_mtimes.get(absolute_path)
-                try:
-                    track = convert_tags_to_track(
-                        result.tags,
-                        uri=local_uri,
-                        length=result.duration,
-                        last_modified=mtime,
-                    )
-                except ScannerError as error:
-                    # Index the file without its tags rather than hiding it
-                    # from the library entirely.
-                    logger.warning(f"Ignoring invalid tags on {file_uri}: {error}")
-                    track = Track(
-                        uri=local_uri,
-                        name=absolute_path.name,
-                        length=result.duration,
-                        last_modified=mtime,
-                    )
-                library.add(track, result.tags, result.duration)
+                track = info.track.replace(
+                    uri=local_uri,
+                    last_modified=file_mtimes.get(absolute_path),
+                )
+                library.add(track, info.images)
                 logger.debug(f"Added {track.uri}")
-        except Exception as error:
+        except MediaReaderError as error:
             logger.warning(f"Failed scanning {file_uri}: {error}")
+        except Exception:
+            logger.exception(f"Unexpected error while scanning {file_uri}")
 
         if progress.increment():
             progress.log()

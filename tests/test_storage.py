@@ -1,4 +1,10 @@
+import hashlib
+import pathlib
+
 import pytest
+from mopidy.media import EmbeddedImage
+from mopidy.models import Album, Track
+from mopidy.types import Uri
 
 from mopidy_local import storage
 
@@ -43,3 +49,29 @@ def test_get_image_type_from_header_too_short_header():
     data_bytes = b"\xff"
     with pytest.raises(ValueError):
         storage.get_image_type_from_header(data_bytes)
+
+
+def test_add_saves_the_embedded_images(tmp_path: pathlib.Path):
+    png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x02\x00\x00\x00\x03"
+    config = {
+        "core": {"data_dir": tmp_path},
+        "local": {
+            "media_dir": tmp_path / "media",
+            "album_art_files": [],
+            "timeout": 10,
+        },
+    }
+    library = storage.LocalStorageProvider(config)
+    library.load()
+    library.begin()
+
+    library.add(
+        Track(uri=Uri("local:track:song.mp3"), album=Album(name="Album")),
+        (EmbeddedImage(data=png),),
+    )
+    library.close()
+
+    digest = hashlib.md5(png).hexdigest()  # noqa: S324
+    assert [path.name for path in (tmp_path / "local" / "images").iterdir()] == [
+        f"{digest}-2x3.png"
+    ]
