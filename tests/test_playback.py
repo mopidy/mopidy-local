@@ -12,13 +12,13 @@ from mopidy.types import DurationMs, PlaybackState
 from tests import generate_song
 
 if TYPE_CHECKING:
-    from mopidy.audio import AudioProxy
     from mopidy.backend import BackendProxy
     from mopidy.core import (
         CoreProxy,
         PlaybackControllerProxy,
         TracklistControllerProxy,
     )
+    from mopidy.testing import DummyServer
 
     from tests import AddToTracklist
 
@@ -32,14 +32,6 @@ TRACKS = [Track(uri=generate_song(i), length=DurationMs(4464)) for i in (1, 2, 3
 assert len(TRACKS) >= 3, "Need at least three tracks to run tests."
 assert TRACKS[0].length
 assert TRACKS[0].length >= 2000, "First song needs to be at least 2000 miliseconds"
-
-
-def trigger_about_to_finish(audio: AudioProxy, playback: PlaybackControllerProxy):
-    # Flush any queued core calls.
-    playback.get_current_tl_track().get()
-
-    callback = audio.get_about_to_finish_callback().get()
-    callback()
 
 
 def assert_state_is(playback: PlaybackControllerProxy, state: PlaybackState):
@@ -242,16 +234,14 @@ def test_play_track_sets_current_track(
 
 
 def test_play_skips_to_next_track_on_failure(
-    audio: AudioProxy,
-    backend: BackendProxy,
+    server: DummyServer[BackendProxy],
     playback: PlaybackControllerProxy,
     add_to_tracklist: AddToTracklist,
 ):
     add_to_tracklist(*TRACKS)
 
     # If backend's play() returns False, it is a failure.
-    uri = backend.playback.translate_uri(TRACKS[0].uri).get()
-    audio.trigger_fake_playback_failure(uri)
+    server.playback.fail_track(uri=TRACKS[0].uri)
 
     playback.play().get()
     assert_current_track_is_not(playback, TRACKS[0])
@@ -259,14 +249,14 @@ def test_play_skips_to_next_track_on_failure(
 
 
 def test_current_track_after_completed_playlist(
-    audio: AudioProxy,
+    server: DummyServer[BackendProxy],
     playback: PlaybackControllerProxy,
     add_to_tracklist: AddToTracklist,
 ):
     tl_tracks = add_to_tracklist(*TRACKS)
 
     playback.play(tlid=tl_tracks[-1].tlid).get()
-    trigger_about_to_finish(audio, playback)
+    server.playback.end_stream()
     # EOS should have triggered
     assert_state_is(playback, PlaybackState.STOPPED)
     assert_current_track_is(playback, None)
@@ -337,16 +327,14 @@ def test_previous_for_empty_playlist(playback: PlaybackControllerProxy):
 
 
 def test_previous_skips_to_previous_track_on_failure(
-    audio: AudioProxy,
-    backend: BackendProxy,
+    server: DummyServer[BackendProxy],
     playback: PlaybackControllerProxy,
     add_to_tracklist: AddToTracklist,
 ):
     tl_tracks = add_to_tracklist(*TRACKS)
 
     # If backend's play() returns False, it is a failure.
-    uri = backend.playback.translate_uri(TRACKS[1].uri).get()
-    audio.trigger_fake_playback_failure(uri)
+    server.playback.fail_track(uri=TRACKS[1].uri)
 
     playback.play(tlid=tl_tracks[2].tlid).get()
     assert_current_track_is(playback, TRACKS[2])
@@ -435,16 +423,14 @@ def test_next_for_empty_playlist(playback: PlaybackControllerProxy):
 
 
 def test_next_skips_to_next_track_on_failure(
-    audio: AudioProxy,
-    backend: BackendProxy,
+    server: DummyServer[BackendProxy],
     playback: PlaybackControllerProxy,
     add_to_tracklist: AddToTracklist,
 ):
     add_to_tracklist(*TRACKS)
 
     # If backend's play() returns False, it is a failure.
-    uri = backend.playback.translate_uri(TRACKS[1].uri).get()
-    audio.trigger_fake_playback_failure(uri)
+    server.playback.fail_track(uri=TRACKS[1].uri)
 
     playback.play().get()
     assert_current_track_is(playback, TRACKS[0])
@@ -608,7 +594,7 @@ def test_next_track_with_random_after_append_playlist(
 
 
 def test_end_of_track(
-    audio: AudioProxy,
+    server: DummyServer[BackendProxy],
     playback: PlaybackControllerProxy,
     tracklist: TracklistControllerProxy,
     add_to_tracklist: AddToTracklist,
@@ -620,7 +606,7 @@ def test_end_of_track(
     old_track = playback.get_current_track().get()
     old_position = tracklist.index().get()
 
-    trigger_about_to_finish(audio, playback)
+    server.playback.end_stream()
 
     new_track = playback.get_current_track().get()
     assert tracklist.index().get() == (old_position + 1)
@@ -628,29 +614,29 @@ def test_end_of_track(
 
 
 def test_end_of_track_return_value(
-    audio: AudioProxy,
+    server: DummyServer[BackendProxy],
     playback: PlaybackControllerProxy,
     add_to_tracklist: AddToTracklist,
 ):
     add_to_tracklist(*TRACKS)
 
     playback.play().get()
-    assert trigger_about_to_finish(audio, playback) is None
+    assert server.playback.end_stream() is None
 
 
 def test_end_of_track_does_not_trigger_playback(
-    audio: AudioProxy,
+    server: DummyServer[BackendProxy],
     playback: PlaybackControllerProxy,
     add_to_tracklist: AddToTracklist,
 ):
     add_to_tracklist(*TRACKS)
 
-    trigger_about_to_finish(audio, playback)
+    server.playback.end_stream()
     assert_state_is(playback, PlaybackState.STOPPED)
 
 
 def test_end_of_track_at_end_of_playlist(
-    audio: AudioProxy,
+    server: DummyServer[BackendProxy],
     playback: PlaybackControllerProxy,
     tracklist: TracklistControllerProxy,
     add_to_tracklist: AddToTracklist,
@@ -664,13 +650,13 @@ def test_end_of_track_at_end_of_playlist(
         assert_current_track_is(playback, track)
         assert tracklist.index().get() == i
 
-        trigger_about_to_finish(audio, playback)
+        server.playback.end_stream()
 
     assert_state_is(playback, PlaybackState.STOPPED)
 
 
 def test_end_of_track_until_end_of_playlist_and_play_from_start(
-    audio: AudioProxy,
+    server: DummyServer[BackendProxy],
     playback: PlaybackControllerProxy,
     add_to_tracklist: AddToTracklist,
 ):
@@ -679,7 +665,7 @@ def test_end_of_track_until_end_of_playlist_and_play_from_start(
     playback.play().get()
 
     for _ in TRACKS:
-        trigger_about_to_finish(audio, playback)
+        server.playback.end_stream()
 
     assert playback.get_current_track().get() is None
     assert_state_is(playback, PlaybackState.STOPPED)
@@ -690,16 +676,16 @@ def test_end_of_track_until_end_of_playlist_and_play_from_start(
 
 
 def test_end_of_track_for_empty_playlist(
-    audio: AudioProxy, playback: PlaybackControllerProxy
+    server: DummyServer[BackendProxy], playback: PlaybackControllerProxy
 ):
-    trigger_about_to_finish(audio, playback)
+    server.playback.end_stream()
     assert_state_is(playback, PlaybackState.STOPPED)
 
 
 # TODO: On about to finish does not handle skipping to next track yet.
 @pytest.mark.xfail(strict=True)
 def test_end_of_track_skips_to_next_track_on_failure(
-    audio: AudioProxy,
+    server: DummyServer[BackendProxy],
     backend: BackendProxy,
     playback: PlaybackControllerProxy,
     add_to_tracklist: AddToTracklist,
@@ -711,7 +697,7 @@ def test_end_of_track_skips_to_next_track_on_failure(
     backend.playback.play = return_values.pop
     playback.play().get()
     assert_current_track_is(playback, TRACKS[0])
-    trigger_about_to_finish(audio, playback)
+    server.playback.end_stream()
     assert_current_track_is_not(playback, TRACKS[1])
     assert_current_track_is(playback, TRACKS[2])
 
@@ -736,7 +722,7 @@ def test_end_of_track_track_during_play(
 
 
 def test_about_to_finish_after_previous(
-    audio: AudioProxy,
+    server: DummyServer[BackendProxy],
     playback: PlaybackControllerProxy,
     tracklist: TracklistControllerProxy,
     add_to_tracklist: AddToTracklist,
@@ -744,7 +730,7 @@ def test_about_to_finish_after_previous(
     tl_tracks = add_to_tracklist(*TRACKS)
 
     playback.play().get()
-    trigger_about_to_finish(audio, playback)
+    server.playback.end_stream()
     playback.previous().get()
     assert_next_tl_track_is(tracklist, tl_tracks[1])
 
@@ -754,7 +740,7 @@ def test_end_of_track_track_empty_playlist(tracklist: TracklistControllerProxy):
 
 
 def test_end_of_track_track_at_end_of_playlist(
-    audio: AudioProxy,
+    server: DummyServer[BackendProxy],
     playback: PlaybackControllerProxy,
     tracklist: TracklistControllerProxy,
     add_to_tracklist: AddToTracklist,
@@ -763,13 +749,13 @@ def test_end_of_track_track_at_end_of_playlist(
 
     playback.play().get()
     for _ in TRACKS[1:]:
-        trigger_about_to_finish(audio, playback)
+        server.playback.end_stream()
 
     assert_next_tl_track_is(tracklist, None)
 
 
 def test_end_of_track_track_at_end_of_playlist_with_repeat(
-    audio: AudioProxy,
+    server: DummyServer[BackendProxy],
     playback: PlaybackControllerProxy,
     tracklist: TracklistControllerProxy,
     add_to_tracklist: AddToTracklist,
@@ -779,7 +765,7 @@ def test_end_of_track_track_at_end_of_playlist_with_repeat(
     tracklist.set_repeat(True)
     playback.play().get()
     for _ in TRACKS[1:]:
-        trigger_about_to_finish(audio, playback)
+        server.playback.end_stream()
 
     assert_next_tl_track_is(tracklist, tl_tracks[0])
 
@@ -799,7 +785,7 @@ def test_end_of_track_track_with_random(
 
 
 def test_end_of_track_with_consume(
-    audio: AudioProxy,
+    server: DummyServer[BackendProxy],
     playback: PlaybackControllerProxy,
     tracklist: TracklistControllerProxy,
     add_to_tracklist: AddToTracklist,
@@ -808,14 +794,14 @@ def test_end_of_track_with_consume(
 
     tracklist.set_consume(True)
     playback.play().get()
-    trigger_about_to_finish(audio, playback)
+    server.playback.end_stream()
     assert TRACKS[0] not in tracklist.get_tracks().get()
 
 
 @mock.patch("random.shuffle")
 def test_end_of_track_with_random(
     shuffle_mock: mock.Mock,
-    audio: AudioProxy,
+    server: DummyServer[BackendProxy],
     playback: PlaybackControllerProxy,
     tracklist: TracklistControllerProxy,
     add_to_tracklist: AddToTracklist,
@@ -827,7 +813,7 @@ def test_end_of_track_with_random(
     tracklist.set_random(True)
     playback.play().get()
     assert_current_track_is(playback, TRACKS[-1])
-    trigger_about_to_finish(audio, playback)
+    server.playback.end_stream()
     assert_current_track_is(playback, TRACKS[-2])
 
 
@@ -998,7 +984,7 @@ def test_tracklist_position_after_next(
 
 
 def test_tracklist_position_at_end_of_playlist(
-    audio: AudioProxy,
+    server: DummyServer[BackendProxy],
     playback: PlaybackControllerProxy,
     tracklist: TracklistControllerProxy,
     add_to_tracklist: AddToTracklist,
@@ -1006,7 +992,7 @@ def test_tracklist_position_at_end_of_playlist(
     tl_tracks = add_to_tracklist(*TRACKS)
 
     playback.play(tlid=tl_tracks[-1].tlid).get()
-    trigger_about_to_finish(audio, playback)
+    server.playback.end_stream()
     # EOS should have triggered
     assert_current_track_index_is(tracklist, None)
 
@@ -1348,7 +1334,7 @@ def test_play_with_consume(
 
 
 def test_playlist_is_empty_after_all_tracks_are_played_with_consume(
-    audio: AudioProxy,
+    server: DummyServer[BackendProxy],
     playback: PlaybackControllerProxy,
     tracklist: TracklistControllerProxy,
     add_to_tracklist: AddToTracklist,
@@ -1359,7 +1345,7 @@ def test_playlist_is_empty_after_all_tracks_are_played_with_consume(
     playback.play().get()
 
     for _ in TRACKS:
-        trigger_about_to_finish(audio, playback)
+        server.playback.end_stream()
     # EOS should have trigger
 
     assert len(tracklist.get_tracks().get()) == 0
@@ -1401,19 +1387,19 @@ def test_previous_with_random(
 
 
 def test_end_of_song_starts_next_track(
-    audio: AudioProxy,
+    server: DummyServer[BackendProxy],
     playback: PlaybackControllerProxy,
     add_to_tracklist: AddToTracklist,
 ):
     add_to_tracklist(*TRACKS)
 
     playback.play().get()
-    trigger_about_to_finish(audio, playback)
+    server.playback.end_stream()
     assert_current_track_is(playback, TRACKS[1])
 
 
 def test_end_of_song_with_single_and_repeat_starts_same(
-    audio: AudioProxy,
+    server: DummyServer[BackendProxy],
     playback: PlaybackControllerProxy,
     tracklist: TracklistControllerProxy,
     add_to_tracklist: AddToTracklist,
@@ -1424,12 +1410,12 @@ def test_end_of_song_with_single_and_repeat_starts_same(
     tracklist.set_repeat(True)
     playback.play().get()
     assert_current_track_is(playback, TRACKS[0])
-    trigger_about_to_finish(audio, playback)
+    server.playback.end_stream()
     assert_current_track_is(playback, TRACKS[0])
 
 
 def test_end_of_song_with_single_random_and_repeat_starts_same(
-    audio: AudioProxy,
+    server: DummyServer[BackendProxy],
     playback: PlaybackControllerProxy,
     tracklist: TracklistControllerProxy,
     add_to_tracklist: AddToTracklist,
@@ -1441,12 +1427,12 @@ def test_end_of_song_with_single_random_and_repeat_starts_same(
     tracklist.set_random(True)
     playback.play().get()
     current_track = playback.get_current_track().get()
-    trigger_about_to_finish(audio, playback)
+    server.playback.end_stream()
     assert_current_track_is(playback, current_track)
 
 
 def test_end_of_song_with_single_stops(
-    audio: AudioProxy,
+    server: DummyServer[BackendProxy],
     playback: PlaybackControllerProxy,
     tracklist: TracklistControllerProxy,
     add_to_tracklist: AddToTracklist,
@@ -1456,14 +1442,14 @@ def test_end_of_song_with_single_stops(
     tracklist.set_single(True)
     playback.play().get()
     assert_current_track_is(playback, TRACKS[0])
-    trigger_about_to_finish(audio, playback)
+    server.playback.end_stream()
     assert_current_track_is(playback, None)
     # EOS should have triggered
     assert_state_is(playback, PlaybackState.STOPPED)
 
 
 def test_end_of_song_with_single_and_random_stops(
-    audio: AudioProxy,
+    server: DummyServer[BackendProxy],
     playback: PlaybackControllerProxy,
     tracklist: TracklistControllerProxy,
     add_to_tracklist: AddToTracklist,
@@ -1473,21 +1459,21 @@ def test_end_of_song_with_single_and_random_stops(
     tracklist.set_single(True)
     tracklist.set_random(True)
     playback.play().get()
-    trigger_about_to_finish(audio, playback)
+    server.playback.end_stream()
     # EOS should have triggered
     assert_current_track_is(playback, None)
     assert_state_is(playback, PlaybackState.STOPPED)
 
 
 def test_end_of_playlist_stops(
-    audio: AudioProxy,
+    server: DummyServer[BackendProxy],
     playback: PlaybackControllerProxy,
     add_to_tracklist: AddToTracklist,
 ):
     tl_tracks = add_to_tracklist(*TRACKS)
 
     playback.play(tlid=tl_tracks[-1].tlid).get()
-    trigger_about_to_finish(audio, playback)
+    server.playback.end_stream()
     # EOS should have triggered
     assert_state_is(playback, PlaybackState.STOPPED)
 
@@ -1519,7 +1505,7 @@ def test_random_until_end_of_playlist(
 
 
 def test_random_with_eot_until_end_of_playlist(
-    audio: AudioProxy,
+    server: DummyServer[BackendProxy],
     playback: PlaybackControllerProxy,
     tracklist: TracklistControllerProxy,
     add_to_tracklist: AddToTracklist,
@@ -1529,7 +1515,7 @@ def test_random_with_eot_until_end_of_playlist(
     tracklist.set_random(True)
     playback.play().get()
     for _ in TRACKS[1:]:
-        trigger_about_to_finish(audio, playback)
+        server.playback.end_stream()
 
     assert_eot_tl_track_is(tracklist, None)
 
@@ -1552,7 +1538,7 @@ def test_random_until_end_of_playlist_and_play_from_start(
 
 
 def test_random_with_eot_until_end_of_playlist_and_play_from_start(
-    audio: AudioProxy,
+    server: DummyServer[BackendProxy],
     playback: PlaybackControllerProxy,
     tracklist: TracklistControllerProxy,
     add_to_tracklist: AddToTracklist,
@@ -1562,7 +1548,7 @@ def test_random_with_eot_until_end_of_playlist_and_play_from_start(
     tracklist.set_random(True)
     playback.play().get()
     for _ in TRACKS:
-        trigger_about_to_finish(audio, playback)
+        server.playback.end_stream()
     # EOS should have triggered
 
     assert_eot_tl_track_is_not(tracklist, None)
